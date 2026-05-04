@@ -1,0 +1,914 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>化學品動態標示牌產生器 (NIH圖庫+雙語無縫縮放版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 隱藏滾動條但保持可滾動 - 針對左側選單 */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        /* 列印專用樣式，確保背景色與排版正常輸出，並隱藏控制選單 */
+        @media print {
+            body * { visibility: hidden; }
+            #sign-container, #sign-container * { visibility: visible; }
+            #sign-container {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100vw !important;
+                height: 100vh !important;
+                aspect-ratio: auto !important;
+                /* 列印時強制保留顏色與邊框設定 */
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+                box-shadow: none !important;
+            }
+            .print-bg {
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+        }
+
+        /* 核心機制：CSS 容器查詢動態縮放 (Container Queries Auto-Scaling) */
+        #sign-container {
+            container-type: size;
+            overflow: hidden; 
+            box-sizing: border-box;
+            background-color: white; /* 確保邊緣留白區為純白 */
+            padding: 1.5cqmin; /* 將內部框線與內容整體往內推的關鍵留白 */
+        }
+
+        /* 新增：專門控制警戒顏色的內縮框線層 */
+        #sign-border-box {
+            border-style: solid;
+            border-width: 1px; 
+            border-color: #d1d5db; 
+            box-sizing: border-box;
+            transition: border-color 0.3s ease, border-width 0.3s ease;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background-color: white;
+        }
+        
+        /* 精算後的 cqmin 比例係數，確保雙語內容與圖示不溢出邊界 */
+        .cq-p { padding: 3cqmin; }
+        .cq-gap { gap: 2.5cqmin; }
+        .cq-border-r { border-right: 0.3cqmin solid #d1d5db; padding-right: 2cqmin; }
+
+        .cq-title { font-size: 2.8cqmin; font-weight: 700; letter-spacing: 0.1em; color: #111827; }
+        .cq-subtitle { font-size: 1.6cqmin; font-weight: 600; color: #374151; margin-top: 0.5cqmin; }
+        .cq-header-box { border-bottom: 0.3cqmin solid black; padding-bottom: 1cqmin; margin-bottom: 1.5cqmin; }
+
+        .cq-chem-name { font-size: 7cqmin; font-weight: 900; color: #111827; letter-spacing: 0.05em; margin-bottom: 2cqmin; text-align: center; line-height: 1.1; }
+
+        /* 圖示 NIH SVG 縮放設定 */
+        .cq-picto-wrapper { display: flex; flex-direction: column; align-items: center; width: 100%; }
+        .cq-picto-img { width: 9cqmin; height: 9cqmin; object-fit: contain; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.1)); }
+        .cq-picto-label { font-size: 1.5cqmin; font-weight: 700; color: #374151; margin-top: 0.5cqmin; text-align: center; line-height: 1.2; }
+        .cq-picto-label-th { font-size: 1.1cqmin; font-weight: 400; color: #6b7280; margin-top: 0.1cqmin; text-align: center; }
+
+        .cq-signal-zh { font-size: 4cqmin; font-weight: 900; letter-spacing: 0.1em; margin-bottom: 0.5cqmin; line-height: 1; }
+        .cq-signal-en { font-size: 2cqmin; font-weight: 700; letter-spacing: 0.1em; line-height: 1; }
+        .cq-signal-th { font-size: 1.6cqmin; font-weight: 600; margin-top: 0.2cqmin; }
+
+        .cq-section-title { font-size: 2cqmin; font-weight: 700; background-color: #1f2937; color: white; padding: 0.6cqmin 1.5cqmin; margin-bottom: 1.5cqmin; display: inline-block; align-self: flex-start; }
+        .cq-list { list-style-type: disc; list-style-position: outside; padding-left: 2.5cqmin; font-size: 1.7cqmin; font-weight: 500; color: #1f2937; line-height: 1.4; }
+        .cq-list-item { margin-bottom: 1.2cqmin; }
+        .cq-list-item-danger { color: #dc2626; font-weight: 700; margin-bottom: 1.2cqmin; list-style-type: none; margin-left: -2.5cqmin; }
+        .cq-lang-th { font-size: 1.3cqmin; color: #6b7280; font-weight: 400; margin-top: 0.3cqmin; line-height: 1.4; display: block; }
+
+        .cq-p-category { font-weight: 700; color: #1e40af; border-bottom: 0.2cqmin solid #d1d5db; margin-bottom: 1cqmin; display: inline-block; font-size: 1.7cqmin; }
+        .cq-p-group { display: flex; flex-direction: column; justify-content: flex-start; margin-bottom: 2cqmin; }
+
+    </style>
+</head>
+<body class="bg-gray-100 h-screen flex overflow-hidden font-sans">
+
+    <aside class="w-80 bg-white border-r border-gray-200 shadow-lg flex flex-col z-10 print:hidden shrink-0">
+        <div class="p-6 border-b border-gray-200">
+            <h1 class="text-xl font-bold text-gray-800 tracking-wider">標示牌自動生成器</h1>
+            <p class="text-xs text-blue-600 font-bold mt-1">✓ 支援實體尺寸等比收斂</p>
+            <p class="text-xs text-green-600 font-bold mt-1">✓ NIH 官方圖資連動架構</p>
+            <p class="text-xs text-orange-600 font-bold mt-1">✓ 中泰雙語 (TH/ZH) 防護標示</p>
+        </div>
+        
+        <div class="p-6 flex-1 overflow-y-auto no-scrollbar space-y-6">
+            
+            <div>
+                <label for="chemical-select" class="block text-sm font-medium text-gray-700 mb-2">1. 選擇化學品名稱</label>
+                <select id="chemical-select" class="w-full border border-gray-300 rounded-md shadow-sm p-2.5 focus:ring-blue-500 focus:border-blue-500 bg-gray-50 text-gray-900 text-sm outline-none">
+                </select>
+            </div>
+
+            <div class="space-y-4">
+                <label class="block text-sm font-medium text-gray-700">2. 設定實體標示牌尺寸</label>
+                <div class="flex items-center space-x-3">
+                    <div class="flex-1">
+                        <label for="width-cm" class="block text-xs text-gray-500 mb-1">寬度 (公分)</label>
+                        <input type="number" id="width-cm" value="40" min="10" max="200" class="w-full border border-gray-300 rounded-md p-2 text-center focus:ring-blue-500 focus:border-blue-500 outline-none">
+                    </div>
+                    <div class="text-gray-400 mt-5">x</div>
+                    <div class="flex-1">
+                        <label for="height-cm" class="block text-xs text-gray-500 mb-1">長度/高度 (公分)</label>
+                        <input type="number" id="height-cm" value="30" min="10" max="200" class="w-full border border-gray-300 rounded-md p-2 text-center focus:ring-blue-500 focus:border-blue-500 outline-none">
+                    </div>
+                </div>
+                <p class="text-xs text-gray-400 leading-tight">註：文字與圖形已設定為絕對收斂與均勻分佈，將平滑填滿您設定的尺寸邊界，避免版面空洞。</p>
+            </div>
+
+            <!-- 新增：動態外框顏色設定 -->
+            <div>
+                <label for="border-color-select" class="block text-sm font-medium text-gray-700 mb-2">3. 設定標牌外框顏色 (視覺管理)</label>
+                <select id="border-color-select" class="w-full border border-gray-300 rounded-md shadow-sm p-2.5 focus:ring-blue-500 focus:border-blue-500 bg-gray-50 text-gray-900 text-sm outline-none">
+                    <option value="none">無外框 (預設)</option>
+                    <option value="#000000">黑色 (常規標示)</option>
+                    <option value="#dc2626">紅色 (高度危害 / 禁區)</option>
+                    <option value="#f97316">橘色 (中度警告 / 注意)</option>
+                    <option value="#2563eb">藍色 (特定防護指示)</option>
+                    <option value="#16a34a">綠色 (安全 / 資源置放)</option>
+                </select>
+            </div>
+
+            <div class="space-y-3">
+                <label class="block text-sm font-medium text-gray-700">4. 本地端圖檔覆寫 (選用)</label>
+                <div class="bg-blue-50 p-3 rounded-md border border-blue-100">
+                    <p class="text-xs text-gray-500 mb-2">系統預設連線 NIH 官方 SVG 圖庫。若需使用廠區特規圖檔，請選擇分類並上傳替換。</p>
+                    <select id="override-type" class="w-full mb-2 border border-gray-300 rounded-md p-2 text-sm focus:ring-blue-500 focus:border-blue-500 outline-none bg-white">
+                        <option value="explosive">爆炸物 (GHS01)</option>
+                        <option value="flammable">易燃物 (GHS02)</option>
+                        <option value="oxidizing">氧化性 (GHS03)</option>
+                        <option value="gas">高壓氣體 (GHS04)</option>
+                        <option value="corrosive">腐蝕性 (GHS05)</option>
+                        <option value="toxic">急性毒性 (GHS06)</option>
+                        <option value="exclamation">警告/刺激性 (GHS07)</option>
+                        <option value="health">健康危害 (GHS08)</option>
+                        <option value="environment">環境危害 (GHS09)</option>
+                    </select>
+                    <input type="file" id="override-file" accept="image/*" class="hidden">
+                    <button onclick="document.getElementById('override-file').click()" class="w-full bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 text-xs font-medium py-1.5 px-3 rounded-md mb-2 transition-colors">
+                        上傳圖檔覆寫此分類
+                    </button>
+                    <button id="reset-override" class="w-full text-xs text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 py-1.5 rounded-md transition-colors hidden">
+                        清除覆寫 (恢復 NIH 預設)
+                    </button>
+                </div>
+            </div>
+
+            <hr class="border-gray-200">
+
+            <button id="print-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-md shadow-sm transition-colors duration-200">
+                匯出 / 列印標示牌
+            </button>
+        </div>
+    </aside>
+
+    <main class="flex-1 bg-gray-200 flex items-center justify-center p-8 overflow-auto print:p-0 print:bg-white">
+        
+        <div id="sign-container" class="bg-white shadow-2xl relative flex flex-col transition-all duration-300 ease-in-out" style="width: 100%; max-width: 900px; aspect-ratio: 40 / 30; border-radius: 8px;">
+            
+            <!-- 內縮的警戒顏色框線層 -->
+            <div id="sign-border-box">
+                <div class="flex-1 flex flex-col cq-p h-full overflow-hidden bg-white">
+                    
+                    <div class="text-center cq-header-box shrink-0">
+                        <h2 class="cq-title">化學品存放標示 (Chemical Storage Sign)</h2>
+                    </div>
+
+                    <div class="cq-chem-name shrink-0" id="render-name">
+                    </div>
+
+                    <div class="flex flex-1 min-h-0 cq-gap overflow-hidden">
+                        
+                        <div class="w-1/4 flex flex-col items-center cq-border-r shrink-0 overflow-hidden py-1cqmin">
+                            <div id="render-pictograms" class="flex flex-col items-center justify-start gap-2cqmin flex-1 w-full overflow-y-auto no-scrollbar">
+                            </div>
+                            <div class="shrink-0 pt-4 text-center w-full">
+                                <div id="render-signal-word" class="cq-signal-zh text-red-600">危險</div>
+                                <div id="render-signal-word-en" class="cq-signal-en text-red-600">DANGER</div>
+                                <div id="render-signal-word-th" class="cq-signal-th text-red-600">อันตราย</div>
+                            </div>
+                        </div>
+
+                        <div class="w-3/4 flex flex-col justify-start overflow-y-auto no-scrollbar pr-2 py-1cqmin">
+                            
+                            <div class="flex flex-col justify-start shrink-0 mb-4cqmin">
+                                <h3 class="cq-section-title print-bg shrink-0">危害警告訊息 (H條款)</h3>
+                                <ul id="render-h-statements" class="cq-list flex flex-col justify-start mt-1cqmin">
+                                </ul>
+                            </div>
+
+                            <div class="flex-1 flex flex-col justify-start overflow-hidden">
+                                <h3 class="cq-section-title print-bg shrink-0">防範措施 (P條款)</h3>
+                                <div id="render-p-statements" class="flex flex-col flex-1 justify-start overflow-y-auto no-scrollbar mt-1cqmin">
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <script>
+        // 1. NIH 官方標準 GHS 庫 (系統預設圖資，對接公有雲資源，擴充中泰雙語)
+        const nihGHS = {
+            "explosive":   { url: "https://pubchem.ncbi.nlm.nih.gov/images/ghs/GHS01.svg", desc: "爆炸物", descTh: "วัตถุระเบิด" },
+            "flammable":   { url: "https://pubchem.ncbi.nlm.nih.gov/images/ghs/GHS02.svg", desc: "易燃物", descTh: "สารไวไฟ" },
+            "oxidizing":   { url: "https://pubchem.ncbi.nlm.nih.gov/images/ghs/GHS03.svg", desc: "氧化性", descTh: "สารออกซิไดซ์" },
+            "gas":         { url: "https://pubchem.ncbi.nlm.nih.gov/images/ghs/GHS04.svg", desc: "高壓氣體", descTh: "ก๊าซภายใต้ความดัน" },
+            "corrosive":   { url: "https://pubchem.ncbi.nlm.nih.gov/images/ghs/GHS05.svg", desc: "腐蝕性", descTh: "สารกัดกร่อน" },
+            "toxic":       { url: "https://pubchem.ncbi.nlm.nih.gov/images/ghs/GHS06.svg", desc: "急性毒性", descTh: "เป็นพิษเฉียบพลัน" },
+            "exclamation": { url: "https://pubchem.ncbi.nlm.nih.gov/images/ghs/GHS07.svg", desc: "警告標示", descTh: "ระวัง" },
+            "health":      { url: "https://pubchem.ncbi.nlm.nih.gov/images/ghs/GHS08.svg", desc: "健康危害", descTh: "อันตรายต่อสุขภาพ" },
+            "environment": { url: "https://pubchem.ncbi.nlm.nih.gov/images/ghs/GHS09.svg", desc: "環境危害", descTh: "เป็นอันตรายต่อสิ่งแวดล้อม" }
+        };
+
+        // 2. 本地端圖檔覆寫暫存 (Blob URL 機制)
+        let customImageMap = {};
+
+        // 3. 廠內化學品資料庫 (中泰雙語映射)
+        const chemicalData = {
+            "二氧化氯": {
+                name: "二氧化氯 (Chlorine Dioxide)",
+                signalWord: "危險",
+                signalWordTh: "อันตราย",
+                pictograms: ["oxidizing", "corrosive", "toxic", "environment"],
+                hStatements: [
+                    { zh: "H270：可引起或加劇火災；氧化劑", th: "อาจทำให้เกิดหรือเพิ่มความรุนแรงของไฟ; สารออกซิไดซ์" },
+                    { zh: "H314：造成嚴重皮膚灼傷和眼睛損傷", th: "ทำให้ผิวหนังไหม้อย่างรุนแรงและทำลายดวงตา" },
+                    { zh: "H331：吸入有毒", th: "เป็นพิษเมื่อสูดดม" },
+                    { zh: "H400：對水生生物有毒", th: "เป็นพิษอย่างมากต่อสิ่งมีชีวิตในน้ำ" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P210：遠離熱源、火花、明火。禁止吸煙。", th: "เก็บให้ห่างจากความร้อน ประกายไฟ เปลวไฟ ห้ามสูบบุหรี่" },
+                            { zh: "P260：不要吸入氣體。", th: "ห้ามสูดดมก๊าซ" },
+                            { zh: "P280：戴防護裝備。", th: "สวมใส่อุปกรณ์ป้องกัน" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P303+P361+P353：如皮膚接觸：立即脫去衣物。用水沖洗。", th: "หากสัมผัสผิวหนัง: ถอดเสื้อผ้าที่ปนเปื้อนออกทันที ล้างออกด้วยน้ำ" },
+                            { zh: "P304+P340：如吸入：將人員移至空氣清新處。", th: "หากสูดดม: ย้ายผู้ป่วยไปที่ที่มีอากาศบริสุทธิ์" }
+                        ]
+                    }
+                ]
+            },
+            "次氯酸鈉": {
+                name: "次氯酸鈉 (Sodium Hypochlorite)",
+                signalWord: "危險",
+                signalWordTh: "อันตราย",
+                pictograms: ["corrosive", "environment"],
+                hStatements: [
+                    { zh: "H290：可能腐蝕金屬", th: "อาจกัดกร่อนโลหะ" },
+                    { zh: "H314：造成嚴重皮膚灼傷和眼睛損傷", th: "ทำให้ผิวหนังไหม้อย่างรุนแรงและทำลายดวงตา" },
+                    { zh: "H400：對水生生物有毒", th: "เป็นพิษอย่างมากต่อสิ่งมีชีวิตในน้ำ" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P260：不要吸入霧滴/蒸氣。", th: "ห้ามสูดดมละออง/ไอระเหย" },
+                            { zh: "P280：戴防護手套/護目鏡。", th: "สวมถุงมือป้องกัน/แว่นตานิรภัย" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P301+P330+P331：如誤吞：漱口。不得誘導嘔吐。", th: "หากกลืนกิน: บ้วนปาก ห้ามทำให้อาเจียน" },
+                            { zh: "P305+P351+P338：如進入眼睛：用水沖洗。", th: "หากเข้าตา: ล้างด้วยน้ำอย่างระมัดระวัง" }
+                        ]
+                    }
+                ]
+            },
+            "75%消毒酒精": {
+                name: "75% 消毒酒精 (Ethanol 75%)",
+                signalWord: "危險",
+                signalWordTh: "อันตราย",
+                pictograms: ["flammable", "exclamation"],
+                hStatements: [
+                    { zh: "H225：高度易燃液體和蒸氣", th: "ของเหลวและไอระเหยไวไฟสูงมาก" },
+                    { zh: "H319：造成嚴重眼睛刺激", th: "ทำให้เกิดการระคายเคืองต่อดวงตาอย่างรุนแรง" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P210：遠離熱源、火花、明火。禁止吸煙。", th: "เก็บให้ห่างจากความร้อน ประกายไฟ เปลวไฟ ห้ามสูบบุหรี่" },
+                            { zh: "P280：戴防護裝備。", th: "สวมใส่อุปกรณ์ป้องกัน" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P305+P351+P338：如進入眼睛：用水小心沖洗幾分鐘。", th: "หากเข้าตา: ล้างด้วยน้ำอย่างระมัดระวังเป็นเวลาหลายนาที" }
+                        ]
+                    }
+                ]
+            },
+            "脫普劑19": {
+                name: "脫普劑 19 (Top-Agent 19)",
+                signalWord: "危險",
+                signalWordTh: "อันตราย",
+                pictograms: ["flammable", "corrosive", "exclamation"],
+                hStatements: [
+                    { zh: "【注意：代表性危害，請參閱實際 SDS】", th: "【หมายเหตุ: โปรดดูเอกสาร SDS สำหรับข้อมูลเฉพาะ】" },
+                    { zh: "H225：高度易燃液體和蒸氣", th: "ของเหลวและไอระเหยไวไฟสูงมาก" },
+                    { zh: "H314：造成嚴重皮膚灼傷和眼睛損傷", th: "ทำให้ผิวหนังไหม้อย่างรุนแรงและทำลายดวงตา" },
+                    { zh: "H317：可能引起皮膚過敏反應", th: "อาจทำให้เกิดอาการแพ้ที่ผิวหนัง" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P210：遠離熱源。——禁止吸煙。", th: "เก็บให้ห่างจากความร้อน ห้ามสูบบุหรี่" },
+                            { zh: "P280：穿戴個人防護裝備。", th: "สวมใส่อุปกรณ์ป้องกันส่วนบุคคล" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P303+P361+P353：皮膚接觸需立即沖洗。", th: "หากสัมผัสผิวหนัง: ล้างออกทันที" },
+                            { zh: "P308+P313：如接觸或有疑慮：求醫。", th: "หากสัมผัสหรือกังวล: ไปพบแพทย์" }
+                        ]
+                    }
+                ]
+            },
+            "施特白": {
+                name: "施特白",
+                signalWord: "危險",
+                signalWordTh: "อันตราย",
+                pictograms: ["flammable", "corrosive"],
+                hStatements: [
+                    { zh: "【注意：專利配方，請參閱實際 SDS】", th: "【หมายเหตุ: โปรดดูเอกสาร SDS สำหรับข้อมูลเฉพาะ】" },
+                    { zh: "H225：易燃液體和蒸氣", th: "ของเหลวและไอระเหยไวไฟ" },
+                    { zh: "H314：造成皮膚灼傷", th: "ทำให้ผิวหนังไหม้" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P210：遠離火源。", th: "เก็บให้ห่างจากแหล่งกำเนิดไฟ" },
+                            { zh: "P280：配戴護目鏡與手套。", th: "สวมแว่นตานิรภัยและถุงมือ" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P305+P351+P338：眼睛接觸大量沖水。", th: "หากเข้าตา: ล้างด้วยน้ำปริมาณมาก" }
+                        ]
+                    }
+                ]
+            },
+            "活菌微生物助劑": {
+                name: "活菌微生物助劑",
+                signalWord: "警告",
+                signalWordTh: "คำเตือน",
+                pictograms: ["exclamation"],
+                hStatements: [
+                    { zh: "【注意：視特定菌株而定，請參閱 SDS】", th: "【หมายเหตุ: โปรดดูเอกสาร SDS สำหรับข้อมูลเฉพาะ】" },
+                    { zh: "H315：造成皮膚刺激", th: "ทำให้เกิดการระคายเคืองผิวหนัง" },
+                    { zh: "H317：可能引起皮膚過敏反應", th: "อาจทำให้เกิดอาการแพ้ที่ผิวหนัง" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P261：避免吸入粉塵/噴霧。", th: "หลีกเลี่ยงการสูดดมฝุ่น/ละออง" },
+                            { zh: "P280：操作時佩戴防護手套。", th: "สวมถุงมือป้องกันขณะปฏิบัติงาน" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P302+P352：如皮膚接觸：用大量肥皂和水清洗。", th: "หากสัมผัสผิวหนัง: ล้างด้วยสบู่และน้ำปริมาณมาก" }
+                        ]
+                    }
+                ]
+            },
+            "清罐脫氧劑": {
+                name: "清罐脫氧劑",
+                signalWord: "警告",
+                signalWordTh: "คำเตือน",
+                pictograms: ["exclamation"],
+                hStatements: [
+                    { zh: "【注意：代表性成分，請參閱 SDS】", th: "【หมายเหตุ: โปรดดูเอกสาร SDS สำหรับข้อมูลเฉพาะ】" },
+                    { zh: "H302：吞食有害", th: "เป็นอันตรายเมื่อกลืนกิน" },
+                    { zh: "H319：造成嚴重眼睛刺激", th: "ทำให้เกิดการระคายเคืองต่อดวงตาอย่างรุนแรง" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P264：作業後徹底清洗雙手。", th: "ล้างมือให้สะอาดหลังการปฏิบัติงาน" },
+                            { zh: "P280：戴護目鏡。", th: "สวมแว่นตานิรภัย" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P301+P312：如誤吞且感不適：呼叫毒物中心。", th: "หากกลืนกินและรู้สึกไม่สบาย: โทรหาศูนย์พิษวิทยา" }
+                        ]
+                    }
+                ]
+            },
+            "潤滑油-500L(潤寶2000)": {
+                name: "潤滑油-500L (潤寶2000)",
+                signalWord: "警告",
+                signalWordTh: "คำเตือน",
+                pictograms: ["health", "environment"],
+                hStatements: [
+                    { zh: "H304：吞食並進入呼吸道可能致命", th: "อาจเป็นอันตรายถึงชีวิตหากกลืนกินและเข้าสู่ทางเดินหายใจ" },
+                    { zh: "H315：造成皮膚刺激", th: "ทำให้เกิดการระคายเคืองผิวหนัง" },
+                    { zh: "H413：對水生生物可能造成長期有害影響", th: "อาจทำให้เกิดผลกระทบระยะยาวที่เป็นอันตรายต่อสิ่งมีชีวิตในน้ำ" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P273：避免釋放至環境中。", th: "หลีกเลี่ยงการปล่อยสู่สิ่งแวดล้อม" },
+                            { zh: "P280：戴防護手套。", th: "สวมถุงมือป้องกัน" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P301+P310：如誤吞：立即呼叫毒物中心。不得誘導嘔吐。", th: "หากกลืนกิน: โทรหาศูนย์พิษวิทยาทันที ห้ามทำให้อาเจียน" }
+                        ]
+                    }
+                ]
+            },
+            "潤滑油-500L(潤寶3000)": {
+                name: "潤滑油-500L (潤寶3000)",
+                signalWord: "警告",
+                signalWordTh: "คำเตือน",
+                pictograms: ["health", "environment"],
+                hStatements: [
+                    { zh: "H304：吞食並進入呼吸道可能致命", th: "อาจเป็นอันตรายถึงชีวิตหากกลืนกินและเข้าสู่ทางเดินหายใจ" },
+                    { zh: "H315：造成皮膚刺激", th: "ทำให้เกิดการระคายเคืองผิวหนัง" },
+                    { zh: "H413：對水生生物可能造成長期有害影響", th: "อาจทำให้เกิดผลกระทบระยะยาวที่เป็นอันตรายต่อสิ่งมีชีวิตในน้ำ" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P273：避免釋放至環境中。", th: "หลีกเลี่ยงการปล่อยสู่สิ่งแวดล้อม" },
+                            { zh: "P280：戴防護手套。", th: "สวมถุงมือป้องกัน" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P301+P310：如誤吞：立即呼叫毒物中心。不得誘導嘔吐。", th: "หากกลืนกิน: โทรหาศูนย์พิษวิทยาทันที ห้ามทำให้อาเจียน" }
+                        ]
+                    }
+                ]
+            },
+            "絮凝劑": {
+                name: "絮凝劑",
+                signalWord: "警告",
+                signalWordTh: "คำเตือน",
+                pictograms: ["exclamation"],
+                hStatements: [
+                    { zh: "【注意：通用分類，請參閱實際 SDS】", th: "【หมายเหตุ: โปรดดูเอกสาร SDS สำหรับข้อมูลเฉพาะ】" },
+                    { zh: "H315：造成皮膚刺激", th: "ทำให้เกิดการระคายเคืองผิวหนัง" },
+                    { zh: "H319：造成嚴重眼睛刺激", th: "ทำให้เกิดการระคายเคืองต่อดวงตาอย่างรุนแรง" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P264：處理後徹底清洗。", th: "ล้างให้สะอาดหลังการจัดการ" },
+                            { zh: "P280：戴防護手套/護目鏡。", th: "สวมถุงมือป้องกัน/แว่นตานิรภัย" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P302+P352：如皮膚接觸：用大量水清洗。", th: "หากสัมผัสผิวหนัง: ล้างด้วยน้ำปริมาณมาก" }
+                        ]
+                    }
+                ]
+            },
+            "生物菌種": {
+                name: "生物菌種",
+                signalWord: "無 / 警告",
+                signalWordTh: "คำเตือน",
+                pictograms: ["exclamation"],
+                hStatements: [
+                    { zh: "【注意：危害取決於菌株，請參閱 SDS】", th: "【หมายเหตุ: โปรดดูเอกสาร SDS สำหรับข้อมูลเฉพาะ】" },
+                    { zh: "H317：可能引起皮膚過敏反應", th: "อาจทำให้เกิดอาการแพ้ที่ผิวหนัง" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P261：避免吸入粉塵。", th: "หลีกเลี่ยงการสูดดมฝุ่น" },
+                            { zh: "P280：戴防護手套。", th: "สวมถุงมือป้องกัน" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P333+P313：如發生皮膚刺激或紅疹：求醫。", th: "หากเกิดการระคายเคืองผิวหนังหรือผื่นแดง: ไปพบแพทย์" }
+                        ]
+                    }
+                ]
+            },
+            "PAM陰": {
+                name: "PAM 陰離子聚丙烯醯胺",
+                signalWord: "無 / 警告",
+                signalWordTh: "คำเตือน",
+                pictograms: ["exclamation"],
+                hStatements: [
+                    { zh: "【注意：粉塵飛揚時具輕微刺激性】", th: "【หมายเหตุ: ฝุ่นละอองอาจทำให้เกิดการระคายเคืองเล็กน้อย】" },
+                    { zh: "H319：造成嚴重眼睛刺激", th: "ทำให้เกิดการระคายเคืองต่อดวงตาอย่างรุนแรง" },
+                    { zh: "H335：可能造成呼吸道刺激", th: "อาจระคายเคืองต่อทางเดินหายใจ" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P261：避免吸入粉塵。", th: "หลีกเลี่ยงการสูดดมฝุ่น" },
+                            { zh: "P280：戴防護裝備(口罩/護目鏡)。", th: "สวมใส่อุปกรณ์ป้องกัน (หน้ากาก/แว่นตา)" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P305+P351+P338：如進入眼睛：用水小心沖洗幾分鐘。", th: "หากเข้าตา: ล้างด้วยน้ำอย่างระมัดระวังเป็นเวลาหลายนาที" }
+                        ]
+                    }
+                ]
+            },
+            "PAM陽": {
+                name: "PAM 陽離子聚丙烯醯胺",
+                signalWord: "無 / 警告",
+                signalWordTh: "คำเตือน",
+                pictograms: ["exclamation", "environment"],
+                hStatements: [
+                    { zh: "H315：造成皮膚刺激", th: "ทำให้เกิดการระคายเคืองผิวหนัง" },
+                    { zh: "H319：造成嚴重眼睛刺激", th: "ทำให้เกิดการระคายเคืองต่อดวงตาอย่างรุนแรง" },
+                    { zh: "H411：對水生生物有毒並具長期持續影響", th: "เป็นพิษต่อสิ่งมีชีวิตในน้ำและมีผลกระทบระยะยาว" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P264：處理後徹底清洗。", th: "ล้างให้สะอาดหลังการจัดการ" },
+                            { zh: "P273：避免釋放至環境中。", th: "หลีกเลี่ยงการปล่อยสู่สิ่งแวดล้อม" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P302+P352：如皮膚接觸：用大量水清洗。", th: "หากสัมผัสผิวหนัง: ล้างด้วยน้ำปริมาณมาก" }
+                        ]
+                    }
+                ]
+            },
+            "NAOH液鹼": {
+                name: "NAOH 液鹼 (氫氧化鈉溶液)",
+                signalWord: "危險",
+                signalWordTh: "อันตราย",
+                pictograms: ["corrosive"],
+                hStatements: [
+                    { zh: "H290：可能腐蝕金屬", th: "อาจกัดกร่อนโลหะ" },
+                    { zh: "H314：造成嚴重皮膚灼傷和眼睛損傷", th: "ทำให้ผิวหนังไหม้อย่างรุนแรงและทำลายดวงตา" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P260：不要吸入霧滴/蒸氣。", th: "ห้ามสูดดมละออง/ไอระเหย" },
+                            { zh: "P280：戴防護手套/防護衣/護目鏡/面罩。", th: "สวมถุงมือป้องกัน/ชุดป้องกัน/แว่นตานิรภัย/หน้ากาก" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P303+P361+P353：皮膚接觸需立即脫去衣物並沖洗。", th: "หากสัมผัสผิวหนัง: ถอดเสื้อผ้าที่ปนเปื้อนออกทันที ล้างออกด้วยน้ำ" },
+                            { zh: "P305+P351+P338：如進入眼睛：用水小心沖洗幾分鐘。", th: "หากเข้าตา: ล้างด้วยน้ำอย่างระมัดระวังเป็นเวลาหลายนาที" }
+                        ]
+                    }
+                ]
+            },
+            "片鹼": {
+                name: "片鹼 (Sodium Hydroxide Flakes)",
+                signalWord: "危險",
+                signalWordTh: "อันตราย",
+                pictograms: ["corrosive"],
+                hStatements: [
+                    { zh: "H290：可能腐蝕金屬", th: "อาจกัดกร่อนโลหะ" },
+                    { zh: "H314：造成嚴重皮膚灼傷和眼睛損傷", th: "ทำให้ผิวหนังไหม้อย่างรุนแรงและทำลายดวงตา" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P260：不要吸入粉塵。", th: "ห้ามสูดดมฝุ่นละออง" },
+                            { zh: "P280：戴防護手套/防護衣/護目鏡/面罩。", th: "สวมถุงมือป้องกัน/ชุดป้องกัน/แว่นตานิรภัย/หน้ากาก" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P303+P361+P353：皮膚接觸需立即脫去衣物並沖洗。", th: "หากสัมผัสผิวหนัง: ถอดเสื้อผ้าที่ปนเปื้อนออกทันที ล้างออกด้วยน้ำ" },
+                            { zh: "P305+P351+P338：如進入眼睛：用水小心沖洗幾分鐘。", th: "หากเข้าตา: ล้างด้วยน้ำอย่างระมัดระวังเป็นเวลาหลายนาที" }
+                        ]
+                    }
+                ]
+            },
+            "PAC聚氯化鋁": {
+                name: "PAC 聚氯化鋁",
+                signalWord: "危險",
+                signalWordTh: "อันตราย",
+                pictograms: ["corrosive", "exclamation"],
+                hStatements: [
+                    { zh: "H290：可能腐蝕金屬", th: "อาจกัดกร่อนโลหะ" },
+                    { zh: "H315：造成皮膚刺激", th: "ทำให้เกิดการระคายเคืองผิวหนัง" },
+                    { zh: "H318：造成嚴重眼睛損傷", th: "ทำลายดวงตาอย่างรุนแรง" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P234：只能保存在原容器中。", th: "เก็บในภาชนะบรรจุเดิมเท่านั้น" },
+                            { zh: "P280：戴防護手套/護目鏡/面罩。", th: "สวมถุงมือป้องกัน/แว่นตานิรภัย/หน้ากาก" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P305+P351+P338：如進入眼睛：用水小心沖洗幾分鐘。", th: "หากเข้าตา: ล้างด้วยน้ำอย่างระมัดระวังเป็นเวลาหลายนาที" },
+                            { zh: "P310：立即呼叫毒物中心或求醫。", th: "โทรหาศูนย์พิษวิทยาหรือแพทย์ทันที" }
+                        ]
+                    }
+                ]
+            },
+            "絮凝劑-陽": {
+                name: "絮凝劑-陽 (Cationic Flocculant)",
+                signalWord: "警告",
+                signalWordTh: "คำเตือน",
+                pictograms: ["exclamation", "environment"],
+                hStatements: [
+                    { zh: "H315：造成皮膚刺激", th: "ทำให้เกิดการระคายเคืองผิวหนัง" },
+                    { zh: "H319：造成嚴重眼睛刺激", th: "ทำให้เกิดการระคายเคืองต่อดวงตาอย่างรุนแรง" },
+                    { zh: "H411：對水生生物有毒並具長期持續影響", th: "เป็นพิษต่อสิ่งมีชีวิตในน้ำและมีผลกระทบระยะยาว" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P264：處理後徹底清洗。", th: "ล้างให้สะอาดหลังการจัดการ" },
+                            { zh: "P273：避免釋放至環境中。", th: "หลีกเลี่ยงการปล่อยสู่สิ่งแวดล้อม" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P302+P352：如皮膚接觸：用大量肥皂和水清洗。", th: "หากสัมผัสผิวหนัง: ล้างด้วยสบู่และน้ำปริมาณมาก" },
+                            { zh: "P332+P313：如發生皮膚刺激：求醫。", th: "หากเกิดการระคายเคืองผิวหนัง: ไปพบแพทย์" }
+                        ]
+                    }
+                ]
+            },
+            "鹽酸": {
+                name: "鹽酸 (Hydrochloric Acid)",
+                signalWord: "危險",
+                signalWordTh: "อันตราย",
+                pictograms: ["corrosive", "exclamation"],
+                hStatements: [
+                    { zh: "H290：可能腐蝕金屬", th: "อาจกัดกร่อนโลหะ" },
+                    { zh: "H314：造成嚴重皮膚灼傷和眼睛損傷", th: "ทำให้ผิวหนังไหม้อย่างรุนแรงและทำลายดวงตา" },
+                    { zh: "H335：可能造成呼吸道刺激", th: "อาจระคายเคืองต่อทางเดินหายใจ" }
+                ],
+                pStatements: [
+                    {
+                        categoryZh: "預防", categoryTh: "การป้องกัน",
+                        statements: [
+                            { zh: "P260：不要吸入霧滴/蒸氣。", th: "ห้ามสูดดมละออง/ไอระเหย" },
+                            { zh: "P280：戴防護手套/防護衣/護目鏡/面罩。", th: "สวมถุงมือป้องกัน/ชุดป้องกัน/แว่นตานิรภัย/หน้ากาก" }
+                        ]
+                    },
+                    {
+                        categoryZh: "應變", categoryTh: "การตอบสนอง",
+                        statements: [
+                            { zh: "P303+P361+P353：皮膚接觸需立即脫去衣物並沖洗。", th: "หากสัมผัสผิวหนัง: ถอดเสื้อผ้าที่ปนเปื้อนออกทันที ล้างออกด้วยน้ำ" },
+                            { zh: "P304+P340：如吸入：將人員移至空氣清新處。", th: "หากสูดดม: ย้ายผู้ป่วยไปที่ที่มีอากาศบริสุทธิ์" },
+                            { zh: "P305+P351+P338：如進入眼睛：用水小心沖洗幾分鐘。", th: "หากเข้าตา: ล้างด้วยน้ำอย่างระมัดระวังเป็นเวลาหลายนาที" }
+                        ]
+                    }
+                ]
+            }
+        };
+
+        const selectEl = document.getElementById('chemical-select');
+        const widthEl = document.getElementById('width-cm');
+        const heightEl = document.getElementById('height-cm');
+        const signContainer = document.getElementById('sign-container');
+        const borderColorEl = document.getElementById('border-color-select');
+        const overrideTypeEl = document.getElementById('override-type');
+        const overrideFileEl = document.getElementById('override-file');
+        const resetOverrideBtn = document.getElementById('reset-override');
+        
+        const renderName = document.getElementById('render-name');
+        const renderPictograms = document.getElementById('render-pictograms');
+        const renderSignalWord = document.getElementById('render-signal-word');
+        const renderSignalWordEn = document.getElementById('render-signal-word-en');
+        const renderSignalWordTh = document.getElementById('render-signal-word-th');
+        const renderHStatements = document.getElementById('render-h-statements');
+        const renderPStatements = document.getElementById('render-p-statements');
+
+        function initSelect() {
+            Object.keys(chemicalData).forEach(key => {
+                const option = document.createElement('option');
+                option.value = key;
+                option.textContent = key;
+                selectEl.appendChild(option);
+            });
+        }
+
+        // 更新尺寸與外框視覺管理
+        function updateLayout() {
+            const w = parseFloat(widthEl.value) || 40;
+            const h = parseFloat(heightEl.value) || 30;
+            signContainer.style.aspectRatio = `${w} / ${h}`;
+
+            // 動態調整「內縮外框」的顏色與等比厚度
+            const borderBox = document.getElementById('sign-border-box');
+            const color = borderColorEl.value;
+            if (color === 'none') {
+                borderBox.style.borderWidth = '1px';
+                borderBox.style.borderColor = '#d1d5db'; // 預設淺灰邊
+            } else {
+                borderBox.style.borderWidth = '1.5cqmin'; // 厚度跟隨容器等比縮放
+                borderBox.style.borderColor = color;
+            }
+        }
+
+        function toggleResetButton() {
+            if (Object.keys(customImageMap).length > 0) {
+                resetOverrideBtn.classList.remove('hidden');
+            } else {
+                resetOverrideBtn.classList.add('hidden');
+            }
+        }
+
+        overrideFileEl.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                const targetType = overrideTypeEl.value;
+                if(customImageMap[targetType]) {
+                    URL.revokeObjectURL(customImageMap[targetType]);
+                }
+                const objectURL = URL.createObjectURL(file);
+                customImageMap[targetType] = objectURL;
+                
+                overrideFileEl.value = ''; 
+                toggleResetButton();
+                updateLabel();
+            }
+        });
+
+        resetOverrideBtn.addEventListener('click', function() {
+            Object.values(customImageMap).forEach(url => URL.revokeObjectURL(url));
+            customImageMap = {};
+            toggleResetButton();
+            updateLabel();
+        });
+
+        function updateLabel() {
+            const selectedKey = selectEl.value;
+            const data = chemicalData[selectedKey];
+            if(!data) return;
+
+            renderName.textContent = data.name;
+            
+            // 警示語：依據層級動態賦色，包含低危險級別的中性顯示
+            renderSignalWord.style.display = 'block';
+            renderSignalWordEn.style.display = 'block';
+            renderSignalWordTh.style.display = 'block';
+            
+            renderSignalWord.textContent = data.signalWord;
+            
+            let enWord = "WARNING";
+            let colorClass = "text-orange-500";
+            
+            if (data.signalWord === "危險") {
+                enWord = "DANGER";
+                colorClass = "text-red-600";
+            } else if (data.signalWord.includes("無")) {
+                enWord = "NONE / WARNING";
+                colorClass = "text-gray-600";
+            }
+            
+            renderSignalWordEn.textContent = enWord;
+            renderSignalWordTh.textContent = data.signalWordTh || "";
+            
+            renderSignalWord.className = `cq-signal-zh ${colorClass}`;
+            renderSignalWordEn.className = `cq-signal-en ${colorClass}`;
+            renderSignalWordTh.className = `cq-signal-th ${colorClass}`;
+
+            // 圖示渲染：優先判定是否使用本地覆寫圖檔，若無則呼叫 NIH 官方 SVG
+            renderPictograms.innerHTML = '';
+            data.pictograms.forEach(picId => {
+                const picData = nihGHS[picId];
+                if(!picData) return;
+
+                const wrapper = document.createElement('div');
+                wrapper.className = 'cq-picto-wrapper';
+                
+                const imgEl = document.createElement('img');
+                imgEl.className = 'cq-picto-img';
+                
+                imgEl.src = customImageMap[picId] ? customImageMap[picId] : picData.url;
+                imgEl.alt = picData.desc;
+
+                const zhSpan = document.createElement('span');
+                zhSpan.className = 'cq-picto-label';
+                zhSpan.textContent = picData.desc;
+
+                const thSpan = document.createElement('span');
+                thSpan.className = 'cq-picto-label-th';
+                thSpan.textContent = picData.descTh;
+
+                wrapper.appendChild(imgEl);
+                wrapper.appendChild(zhSpan);
+                wrapper.appendChild(thSpan);
+                renderPictograms.appendChild(wrapper);
+            });
+
+            // 動態均勻分佈 H 條款
+            renderHStatements.innerHTML = '';
+            data.hStatements.forEach(stmt => {
+                const li = document.createElement('li');
+                li.className = stmt.zh.includes("【注意") ? "cq-list-item-danger" : "cq-list-item";
+                li.textContent = stmt.zh;
+                
+                const thSpan = document.createElement('span');
+                thSpan.className = 'cq-lang-th';
+                thSpan.textContent = stmt.th;
+                
+                li.appendChild(thSpan);
+                renderHStatements.appendChild(li);
+            });
+
+            // 動態均勻分佈 P 條款
+            renderPStatements.innerHTML = '';
+            data.pStatements.forEach(category => {
+                const groupDiv = document.createElement('div');
+                groupDiv.className = "cq-p-group";
+                
+                const catTitle = document.createElement('p');
+                catTitle.className = "cq-p-category print-bg";
+                catTitle.innerHTML = `【${category.categoryZh}】 <span class="text-[0.7em] text-gray-500 font-normal">/ ${category.categoryTh}</span>`;
+                groupDiv.appendChild(catTitle);
+
+                const ul = document.createElement('ul');
+                ul.className = "cq-list";
+                category.statements.forEach(stmt => {
+                    const li = document.createElement('li');
+                    li.className = "cq-list-item";
+                    li.textContent = stmt.zh;
+                    
+                    const thSpan = document.createElement('span');
+                    thSpan.className = 'cq-lang-th';
+                    thSpan.textContent = stmt.th;
+                    
+                    li.appendChild(thSpan);
+                    ul.appendChild(li);
+                });
+                groupDiv.appendChild(ul);
+                renderPStatements.appendChild(groupDiv);
+            });
+        }
+
+        // 綁定事件：尺寸與顏色變更時更新 Layout
+        selectEl.addEventListener('change', updateLabel);
+        widthEl.addEventListener('input', updateLayout);
+        heightEl.addEventListener('input', updateLayout);
+        borderColorEl.addEventListener('change', updateLayout);
+        
+        document.getElementById('print-btn').addEventListener('click', () => {
+            window.print();
+        });
+
+        initSelect();
+        updateLayout();
+        updateLabel();
+
+    </script>
+</body>
+</html>
